@@ -1249,6 +1249,18 @@ export default function App() {
             </button>
           </form>
 
+          {authMode === 'login' && (
+            <div className="text-center -mt-1">
+              <button
+                type="button"
+                onClick={() => setAuthError('Password reset by SMS is not available yet. Please contact support to reset your password.')}
+                className="text-xs font-bold text-gray-500 hover:text-[#E85D2A] hover:underline"
+              >
+                Forgot password? Reset it
+              </button>
+            </div>
+          )}
+
           <div className="text-center pt-1">
             <button
               type="button"
