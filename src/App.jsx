@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { supabase } from './supabase';
 
 import {
@@ -224,46 +224,77 @@ export default function App() {
   const [authPassword, setAuthPassword] = useState('');
   const [authError, setAuthError] = useState('');
   const [syncStatus, setSyncStatus] = useState('Synced');
-  // Password reset by SMS code (authMode === 'reset')
-  const [resetStep, setResetStep] = useState('phone'); // 'phone' -> 'code'
+  // Password reset by SMS code (authMode === 'reset'): 'confirm' -> 'code'
+  const [resetStep, setResetStep] = useState('confirm');
   const [resetCode, setResetCode] = useState('');
-  const [resetNewPassword, setResetNewPassword] = useState('');
   const [resetBusy, setResetBusy] = useState(false);
+  const [resendIn, setResendIn] = useState(0);
   const [authInfo, setAuthInfo] = useState('');
+  // Change Password (inside the logged-in app)
+  const [showChangePw, setShowChangePw] = useState(false);
+  const [cpCurrent, setCpCurrent] = useState('');
+  const [cpNew, setCpNew] = useState('');
+  const [cpConfirm, setCpConfirm] = useState('');
+  const [cpBusy, setCpBusy] = useState(false);
+  const [cpError, setCpError] = useState('');
+  const [cpDone, setCpDone] = useState('');
+  const mustChangePassword = session?.user?.user_metadata?.must_change_password === true;
+  const promptedChangePw = useRef(false);
 
-  const callResetApi = async (payload) => {
+  // Right after an SMS login, open the Change Password box once (it can be dismissed).
+  useEffect(() => {
+    if (mustChangePassword && !promptedChangePw.current) {
+      promptedChangePw.current = true;
+      setShowChangePw(true);
+    }
+    if (!session) promptedChangePw.current = false;
+  }, [mustChangePassword, session]);
+
+  // 60 second countdown before the code can be sent again.
+  useEffect(() => {
+    if (resendIn <= 0) return undefined;
+    const t = setTimeout(() => setResendIn((s) => s - 1), 1000);
+    return () => clearTimeout(t);
+  }, [resendIn]);
+
+  const callApi = async (path, payload, accessToken) => {
     let resp;
     try {
-      resp = await fetch('/api/reset-password', {
+      resp = await fetch(path, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+        },
         body: JSON.stringify(payload),
       });
     } catch {
       throw new Error('Could not reach the server. Check your internet and try again.');
     }
     const data = await resp.json().catch(() => ({}));
-    if (!resp.ok) throw new Error(data.error || 'Password reset is not available right now.');
+    if (!resp.ok) throw new Error(data.error || 'This is not available right now. Please try again later.');
     return data;
   };
 
   const openReset = () => {
     setAuthMode('reset');
-    setResetStep('phone');
+    setResetStep('confirm');
     setResetCode('');
-    setResetNewPassword('');
+    setResendIn(0);
     setAuthError('');
     setAuthInfo('');
   };
 
   const backToLogin = () => {
     setAuthMode('login');
+    setResetStep('confirm');
+    setResetCode('');
     setAuthError('');
     setAuthInfo('');
   };
 
   const handleSendResetCode = async (e) => {
-    e.preventDefault();
+    if (e) e.preventDefault();
     setAuthError('');
     setAuthInfo('');
     if (authEmail.replace(/[^0-9]/g, '').length < 10) {
@@ -272,9 +303,11 @@ export default function App() {
     }
     setResetBusy(true);
     try {
-      await callResetApi({ action: 'send', phone: authEmail });
+      await callApi('/api/send-reset-otp', { phone: authEmail });
       setResetStep('code');
-      setAuthInfo('If this number has an account, we sent a code by SMS. Enter it below.');
+      setResetCode('');
+      setResendIn(60);
+      setAuthInfo('If this number has an account, we sent a 6-digit code by SMS.');
     } catch (err) {
       setAuthError(err.message);
     } finally {
@@ -282,22 +315,55 @@ export default function App() {
     }
   };
 
-  const handleConfirmReset = async (e) => {
+  const handleVerifyResetCode = async (e) => {
     e.preventDefault();
     setAuthError('');
+    setAuthInfo('');
     setResetBusy(true);
     try {
-      await callResetApi({ action: 'confirm', phone: authEmail, code: resetCode, password: resetNewPassword });
-      setAuthPassword('');
+      const { token_hash } = await callApi('/api/verify-reset-otp', { phone: authEmail, code: resetCode });
+      const { error } = await supabase.auth.verifyOtp({ token_hash, type: 'magiclink' });
+      if (error) throw error;
+      // Logged in. onAuthStateChange shows the app and the Change Password box.
       setResetCode('');
-      setResetNewPassword('');
-      setResetStep('phone');
       setAuthMode('login');
-      setAuthInfo('Password changed. Please login with your new password.');
+      setResetStep('confirm');
     } catch (err) {
-      setAuthError(err.message);
+      setAuthError(err.message || 'Something went wrong. Please try again.');
     } finally {
       setResetBusy(false);
+    }
+  };
+
+  const openChangePw = () => {
+    setCpCurrent('');
+    setCpNew('');
+    setCpConfirm('');
+    setCpError('');
+    setCpDone('');
+    setShowChangePw(true);
+  };
+
+  const handleChangePassword = async (e) => {
+    e.preventDefault();
+    setCpError('');
+    if (cpNew.length < 6) { setCpError('New password must be at least 6 characters.'); return; }
+    if (cpNew !== cpConfirm) { setCpError('New password and confirm password do not match.'); return; }
+    setCpBusy(true);
+    try {
+      const { data: { session: live } } = await supabase.auth.getSession();
+      if (!live?.access_token) throw new Error('Please login again.');
+      await callApi('/api/change-password', { newPassword: cpNew, currentPassword: cpCurrent }, live.access_token);
+      await supabase.auth.refreshSession(); // picks up the cleared "must change password" flag
+      setCpCurrent('');
+      setCpNew('');
+      setCpConfirm('');
+      setCpDone('Password changed.');
+      setTimeout(() => { setShowChangePw(false); setCpDone(''); }, 1500);
+    } catch (err) {
+      setCpError(err.message);
+    } finally {
+      setCpBusy(false);
     }
   };
 
@@ -1304,34 +1370,46 @@ export default function App() {
 
           {authMode === 'reset' ? (
             <>
-              {resetStep === 'phone' ? (
-                <form onSubmit={handleSendResetCode} className="space-y-3">
-                  <p className="text-xs text-gray-500">
-                    Enter your mobile number. We will send a code to it by SMS.
-                  </p>
-                  <div>
-                    <label className="block text-xs font-bold text-gray-700 mb-1">Mobile Number</label>
-                    <input
-                      type="tel"
-                      required
-                      placeholder="037........"
-                      value={authEmail}
-                      onChange={(e) => setAuthEmail(e.target.value)}
-                      className="w-full border rounded-xl px-3.5 py-2.5 text-sm font-semibold focus:border-[#E85D2A] focus:outline-none"
-                    />
+              {resetStep === 'confirm' ? (
+                <div className="space-y-3">
+                  <div className="bg-[#FDF6F0] border border-orange-100 rounded-2xl p-4 space-y-3">
+                    <p className="text-sm font-bold text-gray-800">Password Reset</p>
+                    <p className="text-xs text-gray-600 leading-relaxed">
+                      Kya aap password reset karna chahte hain? Hum aapko SMS ke zariye ek 6-digit code bhejenge jo aap yahan daal kar login kar sakte hain.
+                    </p>
+                    <div>
+                      <label className="block text-xs font-bold text-gray-700 mb-1">Mobile Number</label>
+                      <input
+                        type="tel"
+                        placeholder="037........"
+                        value={authEmail}
+                        onChange={(e) => setAuthEmail(e.target.value)}
+                        className="w-full border rounded-xl px-3.5 py-2.5 text-sm font-semibold bg-white focus:border-[#E85D2A] focus:outline-none"
+                      />
+                    </div>
                   </div>
-                  <button
-                    type="submit"
-                    disabled={resetBusy}
-                    className="w-full bg-[#E85D2A] hover:bg-[#d44e1d] disabled:opacity-60 text-white py-3 rounded-xl font-extrabold text-sm shadow-md transition"
-                  >
-                    {resetBusy ? 'Sending...' : 'Send Code'}
-                  </button>
-                </form>
+                  <div className="grid grid-cols-2 gap-3">
+                    <button
+                      type="button"
+                      onClick={backToLogin}
+                      className="w-full bg-white border border-gray-300 text-gray-700 py-3 rounded-xl font-extrabold text-sm hover:bg-gray-50 transition"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleSendResetCode}
+                      disabled={resetBusy}
+                      className="w-full bg-[#E85D2A] hover:bg-[#d44e1d] disabled:opacity-60 text-white py-3 rounded-xl font-extrabold text-sm shadow-md transition"
+                    >
+                      {resetBusy ? 'Sending...' : 'Send Code'}
+                    </button>
+                  </div>
+                </div>
               ) : (
-                <form onSubmit={handleConfirmReset} className="space-y-3">
+                <form onSubmit={handleVerifyResetCode} className="space-y-3">
                   <p className="text-xs text-gray-500">
-                    Code sent to <span className="font-bold text-gray-700">{authEmail}</span>
+                    Enter the 6-digit code sent to <span className="font-bold text-gray-700">{authEmail}</span>
                   </p>
                   <div>
                     <label className="block text-xs font-bold text-gray-700 mb-1">Code from SMS</label>
@@ -1340,52 +1418,43 @@ export default function App() {
                       inputMode="numeric"
                       autoComplete="one-time-code"
                       required
-                      maxLength={8}
+                      maxLength={6}
                       placeholder="123456"
                       value={resetCode}
                       onChange={(e) => setResetCode(e.target.value.replace(/[^0-9]/g, ''))}
-                      className="w-full border rounded-xl px-3.5 py-2.5 text-sm font-semibold tracking-widest focus:border-[#E85D2A] focus:outline-none"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-bold text-gray-700 mb-1">New Password</label>
-                    <input
-                      type="password"
-                      required
-                      minLength={6}
-                      placeholder="Atleast 6 characters"
-                      value={resetNewPassword}
-                      onChange={(e) => setResetNewPassword(e.target.value)}
-                      className="w-full border rounded-xl px-3.5 py-2.5 text-sm focus:border-[#E85D2A] focus:outline-none"
+                      className="w-full border rounded-xl px-3.5 py-2.5 text-lg font-extrabold tracking-[0.4em] text-center focus:border-[#E85D2A] focus:outline-none"
                     />
                   </div>
                   <button
                     type="submit"
-                    disabled={resetBusy}
+                    disabled={resetBusy || resetCode.length !== 6}
                     className="w-full bg-[#E85D2A] hover:bg-[#d44e1d] disabled:opacity-60 text-white py-3 rounded-xl font-extrabold text-sm shadow-md transition"
                   >
-                    {resetBusy ? 'Changing...' : 'Change Password'}
+                    {resetBusy ? 'Checking...' : 'Verify & Login'}
                   </button>
                   <div className="text-center">
                     <button
                       type="button"
-                      onClick={() => { setResetStep('phone'); setResetCode(''); setAuthError(''); setAuthInfo(''); }}
-                      className="text-xs font-bold text-gray-500 hover:text-[#E85D2A] hover:underline"
+                      onClick={handleSendResetCode}
+                      disabled={resendIn > 0 || resetBusy}
+                      className="text-xs font-bold text-gray-500 enabled:hover:text-[#E85D2A] enabled:hover:underline disabled:opacity-60"
                     >
-                      Did not get the code? Send again
+                      {resendIn > 0 ? `Send code again in ${resendIn}s` : 'Did not get the code? Send again'}
                     </button>
                   </div>
                 </form>
               )}
-              <div className="text-center pt-1">
-                <button
-                  type="button"
-                  onClick={backToLogin}
-                  className="text-xs font-bold text-[#E85D2A] hover:underline"
-                >
-                  Back to Login
-                </button>
-              </div>
+              {resetStep === 'code' && (
+                <div className="text-center pt-1">
+                  <button
+                    type="button"
+                    onClick={backToLogin}
+                    className="text-xs font-bold text-[#E85D2A] hover:underline"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              )}
             </>
           ) : (
           <>
@@ -1452,6 +1521,94 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-[#F5F6F8] font-sans text-gray-800">
+      {/* After an SMS-code login: reminder to set a new password (stays until done) */}
+      {mustChangePassword && !showChangePw && (
+        <div className="fixed bottom-4 inset-x-4 z-[60] max-w-sm mx-auto bg-[#E85D2A] text-white rounded-2xl shadow-xl p-3 flex items-center gap-3">
+          <p className="text-xs font-semibold flex-1">You logged in with an SMS code. Please set a new password.</p>
+          <button
+            onClick={openChangePw}
+            className="bg-white text-[#E85D2A] text-xs font-extrabold px-3 py-2 rounded-xl"
+          >
+            Set Password
+          </button>
+        </div>
+      )}
+
+      {/* Change Password */}
+      {showChangePw && (
+        <div className="fixed inset-0 z-[70] bg-black/50 flex items-center justify-center p-4">
+          <form
+            onSubmit={handleChangePassword}
+            className="bg-white w-full max-w-sm rounded-3xl shadow-xl p-6 space-y-3 border border-orange-100"
+          >
+            <h2 className="text-lg font-extrabold text-gray-900">Change Password</h2>
+            {mustChangePassword && (
+              <p className="text-xs text-gray-500">You logged in with an SMS code, so you do not need your old password.</p>
+            )}
+            {cpError && (
+              <div className="bg-red-50 text-red-600 text-xs font-semibold p-3 rounded-xl border border-red-200">{cpError}</div>
+            )}
+            {cpDone && (
+              <div className="bg-green-50 text-green-700 text-xs font-semibold p-3 rounded-xl border border-green-200">{cpDone}</div>
+            )}
+            {!mustChangePassword && (
+              <div>
+                <label className="block text-xs font-bold text-gray-700 mb-1">Current Password</label>
+                <input
+                  type="password"
+                  required
+                  autoComplete="current-password"
+                  value={cpCurrent}
+                  onChange={(e) => setCpCurrent(e.target.value)}
+                  className="w-full border rounded-xl px-3.5 py-2.5 text-sm focus:border-[#E85D2A] focus:outline-none"
+                />
+              </div>
+            )}
+            <div>
+              <label className="block text-xs font-bold text-gray-700 mb-1">New Password</label>
+              <input
+                type="password"
+                required
+                minLength={6}
+                autoComplete="new-password"
+                placeholder="Atleast 6 characters"
+                value={cpNew}
+                onChange={(e) => setCpNew(e.target.value)}
+                className="w-full border rounded-xl px-3.5 py-2.5 text-sm focus:border-[#E85D2A] focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-gray-700 mb-1">Confirm New Password</label>
+              <input
+                type="password"
+                required
+                minLength={6}
+                autoComplete="new-password"
+                value={cpConfirm}
+                onChange={(e) => setCpConfirm(e.target.value)}
+                className="w-full border rounded-xl px-3.5 py-2.5 text-sm focus:border-[#E85D2A] focus:outline-none"
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-3 pt-1">
+              <button
+                type="button"
+                onClick={() => setShowChangePw(false)}
+                className="w-full bg-white border border-gray-300 text-gray-700 py-3 rounded-xl font-extrabold text-sm hover:bg-gray-50 transition"
+              >
+                {mustChangePassword ? 'Later' : 'Cancel'}
+              </button>
+              <button
+                type="submit"
+                disabled={cpBusy}
+                className="w-full bg-[#E85D2A] hover:bg-[#d44e1d] disabled:opacity-60 text-white py-3 rounded-xl font-extrabold text-sm shadow-md transition"
+              >
+                {cpBusy ? 'Saving...' : 'Save Password'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
       {/* Header */}
 
       <header className={`bg-white shadow-sm sticky top-0 z-20 print:hidden ${(activeView === 'party' || activeView === 'expense') ? 'hidden' : ''}`}>
@@ -1534,8 +1691,13 @@ export default function App() {
                 <div className="border-t mt-1 pt-1.5 px-4 pb-1">
                   <p className="text-[10px] text-gray-400 truncate">{session.user.email.replace('@khata.app', '')} • {syncStatus}</p>
                   <button
+                    onClick={() => { setShowBizMenu(false); openChangePw(); }}
+                    className="w-full text-left text-xs font-bold text-[#E85D2A] hover:bg-orange-50 py-1.5 px-2 rounded-lg mt-1">
+                    Change Password
+                  </button>
+                  <button
                     onClick={() => supabase.auth.signOut()}
-                    className="w-full text-left text-xs font-bold text-red-600 hover:bg-red-50 py-1.5 px-2 rounded-lg mt-1">
+                    className="w-full text-left text-xs font-bold text-red-600 hover:bg-red-50 py-1.5 px-2 rounded-lg">
                     Logout Account
                   </button>
                 </div>
@@ -1623,15 +1785,23 @@ export default function App() {
             {/* Drawer Footer: Logout */}
             <div className="p-4 border-t bg-gray-50">
               {session?.user && (
-                <button
-                  onClick={async () => {
-                    setShowSideMenu(false);
-                    await supabase.auth.signOut();
-                  }}
-                  className="w-full py-2.5 px-4 rounded-xl bg-red-50 text-red-600 font-bold text-sm hover:bg-red-100 transition"
-                >
-                  Logout Account
-                </button>
+                <div className="space-y-2">
+                  <button
+                    onClick={() => { setShowSideMenu(false); openChangePw(); }}
+                    className="w-full py-2.5 px-4 rounded-xl bg-orange-50 text-[#E85D2A] font-bold text-sm hover:bg-orange-100 transition"
+                  >
+                    Change Password
+                  </button>
+                  <button
+                    onClick={async () => {
+                      setShowSideMenu(false);
+                      await supabase.auth.signOut();
+                    }}
+                    className="w-full py-2.5 px-4 rounded-xl bg-red-50 text-red-600 font-bold text-sm hover:bg-red-100 transition"
+                  >
+                    Logout Account
+                  </button>
+                </div>
               )}
             </div>
           </div>
