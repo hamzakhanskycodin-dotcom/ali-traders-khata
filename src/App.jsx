@@ -224,6 +224,82 @@ export default function App() {
   const [authPassword, setAuthPassword] = useState('');
   const [authError, setAuthError] = useState('');
   const [syncStatus, setSyncStatus] = useState('Synced');
+  // Password reset by SMS code (authMode === 'reset')
+  const [resetStep, setResetStep] = useState('phone'); // 'phone' -> 'code'
+  const [resetCode, setResetCode] = useState('');
+  const [resetNewPassword, setResetNewPassword] = useState('');
+  const [resetBusy, setResetBusy] = useState(false);
+  const [authInfo, setAuthInfo] = useState('');
+
+  const callResetApi = async (payload) => {
+    let resp;
+    try {
+      resp = await fetch('/api/reset-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+    } catch {
+      throw new Error('Could not reach the server. Check your internet and try again.');
+    }
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(data.error || 'Password reset is not available right now.');
+    return data;
+  };
+
+  const openReset = () => {
+    setAuthMode('reset');
+    setResetStep('phone');
+    setResetCode('');
+    setResetNewPassword('');
+    setAuthError('');
+    setAuthInfo('');
+  };
+
+  const backToLogin = () => {
+    setAuthMode('login');
+    setAuthError('');
+    setAuthInfo('');
+  };
+
+  const handleSendResetCode = async (e) => {
+    e.preventDefault();
+    setAuthError('');
+    setAuthInfo('');
+    if (authEmail.replace(/[^0-9]/g, '').length < 10) {
+      setAuthError('Put the correct number (e.g. 03703917066)');
+      return;
+    }
+    setResetBusy(true);
+    try {
+      await callResetApi({ action: 'send', phone: authEmail });
+      setResetStep('code');
+      setAuthInfo('If this number has an account, we sent a code by SMS. Enter it below.');
+    } catch (err) {
+      setAuthError(err.message);
+    } finally {
+      setResetBusy(false);
+    }
+  };
+
+  const handleConfirmReset = async (e) => {
+    e.preventDefault();
+    setAuthError('');
+    setResetBusy(true);
+    try {
+      await callResetApi({ action: 'confirm', phone: authEmail, code: resetCode, password: resetNewPassword });
+      setAuthPassword('');
+      setResetCode('');
+      setResetNewPassword('');
+      setResetStep('phone');
+      setAuthMode('login');
+      setAuthInfo('Password changed. Please login with your new password.');
+    } catch (err) {
+      setAuthError(err.message);
+    } finally {
+      setResetBusy(false);
+    }
+  };
 
   const applyCloudData = (d) => {
     if (!d) return;
@@ -1206,7 +1282,11 @@ export default function App() {
             </div>
             <h1 className="text-xl font-extrabold text-gray-900 pt-2">Hamza's Khata App</h1>
             <p className="text-xs text-gray-500">
-              {authMode === 'login' ? 'Login to Your Old Account' : 'Create a New Online Khata Account'}
+              {authMode === 'login'
+                ? 'Login to Your Old Account'
+                : authMode === 'reset'
+                  ? 'Reset Your Password'
+                  : 'Create a New Online Khata Account'}
             </p>
           </div>
 
@@ -1216,6 +1296,99 @@ export default function App() {
             </div>
           )}
 
+          {authInfo && (
+            <div className="bg-green-50 text-green-700 text-xs font-semibold p-3 rounded-xl border border-green-200">
+              {authInfo}
+            </div>
+          )}
+
+          {authMode === 'reset' ? (
+            <>
+              {resetStep === 'phone' ? (
+                <form onSubmit={handleSendResetCode} className="space-y-3">
+                  <p className="text-xs text-gray-500">
+                    Enter your mobile number. We will send a code to it by SMS.
+                  </p>
+                  <div>
+                    <label className="block text-xs font-bold text-gray-700 mb-1">Mobile Number</label>
+                    <input
+                      type="tel"
+                      required
+                      placeholder="037........"
+                      value={authEmail}
+                      onChange={(e) => setAuthEmail(e.target.value)}
+                      className="w-full border rounded-xl px-3.5 py-2.5 text-sm font-semibold focus:border-[#E85D2A] focus:outline-none"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={resetBusy}
+                    className="w-full bg-[#E85D2A] hover:bg-[#d44e1d] disabled:opacity-60 text-white py-3 rounded-xl font-extrabold text-sm shadow-md transition"
+                  >
+                    {resetBusy ? 'Sending...' : 'Send Code'}
+                  </button>
+                </form>
+              ) : (
+                <form onSubmit={handleConfirmReset} className="space-y-3">
+                  <p className="text-xs text-gray-500">
+                    Code sent to <span className="font-bold text-gray-700">{authEmail}</span>
+                  </p>
+                  <div>
+                    <label className="block text-xs font-bold text-gray-700 mb-1">Code from SMS</label>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
+                      required
+                      maxLength={8}
+                      placeholder="123456"
+                      value={resetCode}
+                      onChange={(e) => setResetCode(e.target.value.replace(/[^0-9]/g, ''))}
+                      className="w-full border rounded-xl px-3.5 py-2.5 text-sm font-semibold tracking-widest focus:border-[#E85D2A] focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-gray-700 mb-1">New Password</label>
+                    <input
+                      type="password"
+                      required
+                      minLength={6}
+                      placeholder="Atleast 6 characters"
+                      value={resetNewPassword}
+                      onChange={(e) => setResetNewPassword(e.target.value)}
+                      className="w-full border rounded-xl px-3.5 py-2.5 text-sm focus:border-[#E85D2A] focus:outline-none"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={resetBusy}
+                    className="w-full bg-[#E85D2A] hover:bg-[#d44e1d] disabled:opacity-60 text-white py-3 rounded-xl font-extrabold text-sm shadow-md transition"
+                  >
+                    {resetBusy ? 'Changing...' : 'Change Password'}
+                  </button>
+                  <div className="text-center">
+                    <button
+                      type="button"
+                      onClick={() => { setResetStep('phone'); setResetCode(''); setAuthError(''); setAuthInfo(''); }}
+                      className="text-xs font-bold text-gray-500 hover:text-[#E85D2A] hover:underline"
+                    >
+                      Did not get the code? Send again
+                    </button>
+                  </div>
+                </form>
+              )}
+              <div className="text-center pt-1">
+                <button
+                  type="button"
+                  onClick={backToLogin}
+                  className="text-xs font-bold text-[#E85D2A] hover:underline"
+                >
+                  Back to Login
+                </button>
+              </div>
+            </>
+          ) : (
+          <>
           <form onSubmit={handleAuthSubmit} className="space-y-3">
             <div>
               <label className="block text-xs font-bold text-gray-700 mb-1">Mobile Number</label>
@@ -1253,7 +1426,7 @@ export default function App() {
             <div className="text-center -mt-1">
               <button
                 type="button"
-                onClick={() => setAuthError('Password reset by SMS is not available yet. Please contact support to reset your password.')}
+                onClick={openReset}
                 className="text-xs font-bold text-gray-500 hover:text-[#E85D2A] hover:underline"
               >
                 Forgot password? Reset it
@@ -1264,12 +1437,14 @@ export default function App() {
           <div className="text-center pt-1">
             <button
               type="button"
-              onClick={() => { setAuthMode(authMode === 'login' ? 'signup' : 'login'); setAuthError(''); }}
+              onClick={() => { setAuthMode(authMode === 'login' ? 'signup' : 'login'); setAuthError(''); setAuthInfo(''); }}
               className="text-xs font-bold text-[#E85D2A] hover:underline"
             >
               {authMode === 'login' ? 'For New Account and Sign Up' : 'Already have a Account? Login Here'}
             </button>
           </div>
+          </>
+          )}
         </div>
       </div>
     );
