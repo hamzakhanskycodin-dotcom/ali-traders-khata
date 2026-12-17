@@ -1,28 +1,32 @@
 // POST /api/verify-reset-otp  { phone, code }
 // Checks the 6-digit code. On success it returns a one-time login token; the app exchanges it
 // for a normal Supabase session with supabase.auth.verifyOtp({ token_hash, type: 'magiclink' }).
-// The account is flagged `must_change_password` so the app asks for a new password right away.
+// The account is flagged `app_metadata.must_change_password` (server-writable only) so the app asks for a new password right away.
 //
-// Environment variables (server only): OTP_SECRET, SUPABASE_SERVICE_ROLE_KEY (+ TEXTBEE_API_KEY for configured())
-import { MAX_ATTEMPTS, normalizePhone, configured, adminClient, hashOtp, hashesMatch, findUser, readBody } from '../lib/reset-shared.js';
+// Environment variables (server only): OTP_SECRET, SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY
+import {
+  MAX_ATTEMPTS, normalizePhone, missingEnv, setupError, adminClient, hashOtp, hashesMatch, findUser, readBody, checkDatabase, diagnoseDbError,
+} from '../lib/reset-shared.js';
 
 const BAD_CODE = { error: 'Wrong or expired code. Please try again.' };
 
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store');
   if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
-  if (!configured()) {
-    return res.status(503).json({ error: 'Password reset by SMS is not set up on the server yet.' });
-  }
+  const missing = missingEnv(['OTP_SECRET', 'SUPABASE_URL', 'SUPABASE_SERVICE_ROLE_KEY']);
+  if (missing.length) return res.status(503).json({ error: setupError(missing) });
 
   const body = readBody(req);
   const phone = normalizePhone(body.phone);
   const code = String(body.code || '').replace(/[^0-9]/g, '');
   if (!phone) return res.status(400).json({ error: 'Please enter a correct mobile number.' });
-  if (code.length !== 6) return res.status(400).json({ error: 'Please enter the 6-digit code from the SMS.' });
+  if (code.length !== 6) return res.status(400).json({ error: 'Please enter the 6-digit code from the email.' });
 
   try {
     const admin = adminClient();
+
+    const dbProblem = await checkDatabase(admin);
+    if (dbProblem) return res.status(503).json({ error: dbProblem });
 
     const { data: row, error: readErr } = await admin
       .from('password_reset_otps').select('*').eq('phone', phone.e164).maybeSingle();
@@ -54,7 +58,7 @@ export default async function handler(req, res) {
     if (!user) return res.status(400).json(BAD_CODE);
 
     const { error: flagErr } = await admin.auth.admin.updateUserById(user.id, {
-      user_metadata: { ...user.metadata, must_change_password: true },
+      app_metadata: { ...user.appMetadata, must_change_password: true },
     });
     if (flagErr) throw flagErr;
 
@@ -65,6 +69,6 @@ export default async function handler(req, res) {
     return res.status(200).json({ ok: true, token_hash: link.properties.hashed_token });
   } catch (err) {
     console.error('verify-reset-otp error:', err.message || err);
-    return res.status(500).json({ error: 'Something went wrong. Please try again.' });
+    return res.status(500).json({ error: diagnoseDbError(err) || `Server error: ${err.message || 'unknown'}` });
   }
 }

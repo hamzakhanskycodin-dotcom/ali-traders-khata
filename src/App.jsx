@@ -224,8 +224,10 @@ export default function App() {
   const [authPassword, setAuthPassword] = useState('');
   const [authError, setAuthError] = useState('');
   const [syncStatus, setSyncStatus] = useState('Synced');
-  // Password reset by SMS code (authMode === 'reset'): 'confirm' -> 'code'
+  // Password reset by emailed code (authMode === 'reset'): 'confirm' -> 'code'
   const [resetStep, setResetStep] = useState('confirm');
+  const [resetEmail, setResetEmail] = useState('');
+  const [authRecoveryEmail, setAuthRecoveryEmail] = useState(''); // optional, on the sign-up form
   const [resetCode, setResetCode] = useState('');
   const [resetBusy, setResetBusy] = useState(false);
   const [resendIn, setResendIn] = useState(0);
@@ -238,10 +240,19 @@ export default function App() {
   const [cpBusy, setCpBusy] = useState(false);
   const [cpError, setCpError] = useState('');
   const [cpDone, setCpDone] = useState('');
-  const mustChangePassword = session?.user?.user_metadata?.must_change_password === true;
+  // Recovery Email (where reset codes are sent) - settings box
+  const [showRecovery, setShowRecovery] = useState(false);
+  const [rcEmail, setRcEmail] = useState('');
+  const [rcCurrent, setRcCurrent] = useState('');
+  const [rcBusy, setRcBusy] = useState(false);
+  const [rcError, setRcError] = useState('');
+  const [rcDone, setRcDone] = useState('');
+  // Both values live in app_metadata: only the server can write it, so a logged-in browser cannot fake them.
+  const mustChangePassword = session?.user?.app_metadata?.must_change_password === true;
+  const savedRecoveryEmail = session?.user?.app_metadata?.recovery_email || '';
   const promptedChangePw = useRef(false);
 
-  // Right after an SMS login, open the Change Password box once (it can be dismissed).
+  // Right after an emailed-code login, open the Change Password box once (it can be dismissed).
   useEffect(() => {
     if (mustChangePassword && !promptedChangePw.current) {
       promptedChangePw.current = true;
@@ -271,9 +282,16 @@ export default function App() {
     } catch {
       throw new Error('Could not reach the server. Check your internet and try again.');
     }
-    const data = await resp.json().catch(() => ({}));
-    if (!resp.ok) throw new Error(data.error || 'This is not available right now. Please try again later.');
-    return data;
+    const data = await resp.json().catch(() => null);
+    if (!resp.ok) {
+      if (data?.error) throw new Error(data.error);
+      // No readable answer from the server: say what the status means.
+      if (resp.status === 404) {
+        throw new Error('The reset service was not found on this server (404). It only exists on the deployed site, or locally when started with "npm run dev" with the keys in .env.local.');
+      }
+      throw new Error(`The server did not give a readable answer (HTTP ${resp.status}). Check the Vercel function logs.`);
+    }
+    return data || {};
   };
 
   const openReset = () => {
@@ -301,13 +319,17 @@ export default function App() {
       setAuthError('Put the correct number (e.g. 03703917066)');
       return;
     }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(resetEmail.trim())) {
+      setAuthError('Enter the Recovery Email saved on your account.');
+      return;
+    }
     setResetBusy(true);
     try {
-      await callApi('/api/send-reset-otp', { phone: authEmail });
+      await callApi('/api/send-reset-otp', { phone: authEmail, email: resetEmail.trim() });
       setResetStep('code');
       setResetCode('');
       setResendIn(60);
-      setAuthInfo('If this number has an account, we sent a 6-digit code by SMS.');
+      setAuthInfo('If the number and Recovery Email match an account, we sent a 6-digit code to that email. Check Spam too.');
     } catch (err) {
       setAuthError(err.message);
     } finally {
@@ -342,6 +364,34 @@ export default function App() {
     setCpError('');
     setCpDone('');
     setShowChangePw(true);
+  };
+
+  const openRecovery = () => {
+    setRcEmail(savedRecoveryEmail);
+    setRcCurrent('');
+    setRcError('');
+    setRcDone('');
+    setShowRecovery(true);
+  };
+
+  const handleSaveRecovery = async (e) => {
+    e.preventDefault();
+    setRcError('');
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(rcEmail.trim())) { setRcError('Enter a correct email address.'); return; }
+    setRcBusy(true);
+    try {
+      const { data: { session: live } } = await supabase.auth.getSession();
+      if (!live?.access_token) throw new Error('Please login again.');
+      await callApi('/api/set-recovery-email', { email: rcEmail.trim(), currentPassword: rcCurrent }, live.access_token);
+      await supabase.auth.refreshSession(); // brings the saved email into the session
+      setRcCurrent('');
+      setRcDone('Recovery Email saved.');
+      setTimeout(() => { setShowRecovery(false); setRcDone(''); }, 1500);
+    } catch (err) {
+      setRcError(err.message);
+    } finally {
+      setRcBusy(false);
+    }
   };
 
   const handleChangePassword = async (e) => {
@@ -551,8 +601,21 @@ export default function App() {
       const phoneLoginId = `${cleanPhone}@khata.app`;
 
       if (authMode === 'signup') {
-        const { error } = await supabase.auth.signUp({ email: phoneLoginId, password: authPassword });
+        const recovery = authRecoveryEmail.trim();
+        if (recovery && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(recovery)) {
+          throw new Error('Recovery Email is not a correct email address.');
+        }
+        const { data, error } = await supabase.auth.signUp({ email: phoneLoginId, password: authPassword });
         if (error) throw error;
+        if (recovery && data?.session?.access_token) {
+          // Saved by the server (needs the password just chosen). A failure must not undo the sign-up.
+          try {
+            await callApi('/api/set-recovery-email', { email: recovery, currentPassword: authPassword }, data.session.access_token);
+          } catch (e) {
+            window.alert(`Account created, but the Recovery Email could not be saved: ${e.message}\nYou can add it later from the menu -> Recovery Email.`);
+          }
+        }
+        setAuthRecoveryEmail('');
       } else {
         const { error } = await supabase.auth.signInWithPassword({ email: phoneLoginId, password: authPassword });
         if (error) throw error;
@@ -1375,7 +1438,7 @@ export default function App() {
                   <div className="bg-[#FDF6F0] border border-orange-100 rounded-2xl p-4 space-y-3">
                     <p className="text-sm font-bold text-gray-800">Password Reset</p>
                     <p className="text-xs text-gray-600 leading-relaxed">
-                      Kya aap password reset karna chahte hain? Hum aapko SMS ke zariye ek 6-digit code bhejenge jo aap yahan daal kar login kar sakte hain.
+                      Kya aap password reset karna chahte hain? Hum aapko aapki Recovery Email par ek 6-digit code bhejenge jo aap yahan daal kar login kar sakte hain.
                     </p>
                     <div>
                       <label className="block text-xs font-bold text-gray-700 mb-1">Mobile Number</label>
@@ -1387,6 +1450,21 @@ export default function App() {
                         className="w-full border rounded-xl px-3.5 py-2.5 text-sm font-semibold bg-white focus:border-[#E85D2A] focus:outline-none"
                       />
                     </div>
+                    <div>
+                      <label className="block text-xs font-bold text-gray-700 mb-1">Recovery Email</label>
+                      <input
+                        type="email"
+                        autoComplete="email"
+                        placeholder="you@gmail.com"
+                        value={resetEmail}
+                        onChange={(e) => setResetEmail(e.target.value)}
+                        className="w-full border rounded-xl px-3.5 py-2.5 text-sm font-semibold bg-white focus:border-[#E85D2A] focus:outline-none"
+                      />
+                    </div>
+                    <p className="text-[11px] text-gray-500 leading-relaxed">
+                      No Recovery Email saved on your account yet? Login with your password first, then open the menu and tap
+                      <span className="font-bold"> Recovery Email</span> to add one. After that you can reset your password by email.
+                    </p>
                   </div>
                   <div className="grid grid-cols-2 gap-3">
                     <button
@@ -1409,10 +1487,10 @@ export default function App() {
               ) : (
                 <form onSubmit={handleVerifyResetCode} className="space-y-3">
                   <p className="text-xs text-gray-500">
-                    Enter the 6-digit code sent to <span className="font-bold text-gray-700">{authEmail}</span>
+                    Enter the 6-digit code sent to your Recovery Email <span className="font-bold text-gray-700">{resetEmail.trim()}</span>
                   </p>
                   <div>
-                    <label className="block text-xs font-bold text-gray-700 mb-1">Code from SMS</label>
+                    <label className="block text-xs font-bold text-gray-700 mb-1">Code from email</label>
                     <input
                       type="text"
                       inputMode="numeric"
@@ -1483,6 +1561,20 @@ export default function App() {
                 className="w-full border rounded-xl px-3.5 py-2.5 text-sm focus:border-[#E85D2A] focus:outline-none"
               />
             </div>
+            {authMode === 'signup' && (
+              <div>
+                <label className="block text-xs font-bold text-gray-700 mb-1">Recovery Email <span className="font-normal text-gray-400">(recommended)</span></label>
+                <input
+                  type="email"
+                  autoComplete="email"
+                  placeholder="you@gmail.com"
+                  value={authRecoveryEmail}
+                  onChange={(e) => setAuthRecoveryEmail(e.target.value)}
+                  className="w-full border rounded-xl px-3.5 py-2.5 text-sm focus:border-[#E85D2A] focus:outline-none"
+                />
+                <p className="text-[11px] text-gray-400 mt-1">Used only to email you a code if you forget your password.</p>
+              </div>
+            )}
             <button
               type="submit"
               className="w-full bg-[#E85D2A] hover:bg-[#d44e1d] text-white py-3 rounded-xl font-extrabold text-sm shadow-md transition"
@@ -1521,10 +1613,10 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-[#F5F6F8] font-sans text-gray-800">
-      {/* After an SMS-code login: reminder to set a new password (stays until done) */}
+      {/* After an emailed-code login: reminder to set a new password (stays until done) */}
       {mustChangePassword && !showChangePw && (
         <div className="fixed bottom-4 inset-x-4 z-[60] max-w-sm mx-auto bg-[#E85D2A] text-white rounded-2xl shadow-xl p-3 flex items-center gap-3">
-          <p className="text-xs font-semibold flex-1">You logged in with an SMS code. Please set a new password.</p>
+          <p className="text-xs font-semibold flex-1">You logged in with an emailed code. Please set a new password.</p>
           <button
             onClick={openChangePw}
             className="bg-white text-[#E85D2A] text-xs font-extrabold px-3 py-2 rounded-xl"
@@ -1543,7 +1635,7 @@ export default function App() {
           >
             <h2 className="text-lg font-extrabold text-gray-900">Change Password</h2>
             {mustChangePassword && (
-              <p className="text-xs text-gray-500">You logged in with an SMS code, so you do not need your old password.</p>
+              <p className="text-xs text-gray-500">You logged in with an emailed code, so you do not need your old password.</p>
             )}
             {cpError && (
               <div className="bg-red-50 text-red-600 text-xs font-semibold p-3 rounded-xl border border-red-200">{cpError}</div>
@@ -1603,6 +1695,72 @@ export default function App() {
                 className="w-full bg-[#E85D2A] hover:bg-[#d44e1d] disabled:opacity-60 text-white py-3 rounded-xl font-extrabold text-sm shadow-md transition"
               >
                 {cpBusy ? 'Saving...' : 'Save Password'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Recovery Email */}
+      {showRecovery && (
+        <div className="fixed inset-0 z-[70] bg-black/50 flex items-center justify-center p-4">
+          <form
+            onSubmit={handleSaveRecovery}
+            className="bg-white w-full max-w-sm rounded-3xl shadow-xl p-6 space-y-3 border border-orange-100"
+          >
+            <h2 className="text-lg font-extrabold text-gray-900">Recovery Email</h2>
+            <p className="text-xs text-gray-500">
+              If you forget your password, we email a 6-digit code to this address so you can login again.
+            </p>
+            <p className="text-xs font-semibold text-gray-700">
+              {savedRecoveryEmail ? <>Saved: <span className="text-[#E85D2A]">{savedRecoveryEmail}</span></> : 'No Recovery Email saved yet.'}
+            </p>
+            {rcError && (
+              <div className="bg-red-50 text-red-600 text-xs font-semibold p-3 rounded-xl border border-red-200">{rcError}</div>
+            )}
+            {rcDone && (
+              <div className="bg-green-50 text-green-700 text-xs font-semibold p-3 rounded-xl border border-green-200">{rcDone}</div>
+            )}
+            <div>
+              <label className="block text-xs font-bold text-gray-700 mb-1">{savedRecoveryEmail ? 'New Recovery Email' : 'Recovery Email'}</label>
+              <input
+                type="email"
+                required
+                autoComplete="email"
+                placeholder="you@gmail.com"
+                value={rcEmail}
+                onChange={(e) => setRcEmail(e.target.value)}
+                className="w-full border rounded-xl px-3.5 py-2.5 text-sm focus:border-[#E85D2A] focus:outline-none"
+              />
+            </div>
+            {!mustChangePassword && (
+              <div>
+                <label className="block text-xs font-bold text-gray-700 mb-1">Your Password</label>
+                <input
+                  type="password"
+                  required
+                  autoComplete="current-password"
+                  placeholder="Needed to save changes"
+                  value={rcCurrent}
+                  onChange={(e) => setRcCurrent(e.target.value)}
+                  className="w-full border rounded-xl px-3.5 py-2.5 text-sm focus:border-[#E85D2A] focus:outline-none"
+                />
+              </div>
+            )}
+            <div className="grid grid-cols-2 gap-3 pt-1">
+              <button
+                type="button"
+                onClick={() => setShowRecovery(false)}
+                className="w-full bg-white border border-gray-300 text-gray-700 py-3 rounded-xl font-extrabold text-sm hover:bg-gray-50 transition"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={rcBusy}
+                className="w-full bg-[#E85D2A] hover:bg-[#d44e1d] disabled:opacity-60 text-white py-3 rounded-xl font-extrabold text-sm shadow-md transition"
+              >
+                {rcBusy ? 'Saving...' : 'Save Email'}
               </button>
             </div>
           </form>
@@ -1694,6 +1852,11 @@ export default function App() {
                     onClick={() => { setShowBizMenu(false); openChangePw(); }}
                     className="w-full text-left text-xs font-bold text-[#E85D2A] hover:bg-orange-50 py-1.5 px-2 rounded-lg mt-1">
                     Change Password
+                  </button>
+                  <button
+                    onClick={() => { setShowBizMenu(false); openRecovery(); }}
+                    className="w-full text-left text-xs font-bold text-[#E85D2A] hover:bg-orange-50 py-1.5 px-2 rounded-lg">
+                    Recovery Email
                   </button>
                   <button
                     onClick={() => supabase.auth.signOut()}
@@ -1791,6 +1954,12 @@ export default function App() {
                     className="w-full py-2.5 px-4 rounded-xl bg-orange-50 text-[#E85D2A] font-bold text-sm hover:bg-orange-100 transition"
                   >
                     Change Password
+                  </button>
+                  <button
+                    onClick={() => { setShowSideMenu(false); openRecovery(); }}
+                    className="w-full py-2.5 px-4 rounded-xl bg-orange-50 text-[#E85D2A] font-bold text-sm hover:bg-orange-100 transition"
+                  >
+                    {savedRecoveryEmail ? 'Recovery Email' : 'Add Recovery Email'}
                   </button>
                   <button
                     onClick={async () => {

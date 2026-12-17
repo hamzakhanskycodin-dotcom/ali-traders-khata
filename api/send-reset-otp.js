@@ -1,49 +1,78 @@
-// POST /api/send-reset-otp  { phone }
-// Sends a 6-digit code by SMS (TextBee) if, and only if, the number has an account.
-// The reply is the same either way so nobody can find out which numbers are registered.
+// POST /api/send-reset-otp  { phone, email }
+// Emails a 6-digit code (Brevo) to the account's saved Recovery Email, if and only if the mobile
+// number has an account AND the typed email matches the saved Recovery Email.
+// The reply is the same in every other case, so nobody can find out which numbers or emails exist.
 //
-// Environment variables (server only): TEXTBEE_API_KEY, OTP_SECRET, SUPABASE_SERVICE_ROLE_KEY
-// Optional: SUPABASE_URL, TEXTBEE_DEVICE_ID
+// Environment variables (server only):
+//   BREVO_API_KEY, BREVO_SENDER_EMAIL, OTP_SECRET, SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY
 import crypto from 'node:crypto';
 import {
   OTP_TTL_MS, RESEND_COOLDOWN_MS, MAX_SENDS_PER_HOUR,
-  normalizePhone, configured, adminClient, hashOtp, findUser, readBody,
+  normalizePhone, normalizeEmail, missingEnv, setupError, adminClient, hashOtp, findUser, readBody,
+  checkDatabase, diagnoseDbError,
 } from '../lib/reset-shared.js';
 
-const GENERIC_OK = { ok: true, message: 'If this number has an account, a code has been sent by SMS.' };
+const GENERIC_OK = {
+  ok: true,
+  message: 'If the mobile number and Recovery Email match an account, a code has been sent to that email.',
+};
 
-async function sendSms(e164, otp) {
-  const payload = {
-    recipients: [e164],
-    message: `Hamza's Khata login code: ${otp} (10 minute tak valid hai).`,
-  };
-  if (process.env.TEXTBEE_DEVICE_ID) payload.deviceId = process.env.TEXTBEE_DEVICE_ID;
-  const resp = await fetch('https://api.textbee.dev/api/v1/gateway/send-sms', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'x-api-key': process.env.TEXTBEE_API_KEY },
-    body: JSON.stringify(payload),
-  });
+// Sends through Brevo. Throws an Error whose message says exactly what Brevo answered.
+async function sendEmail(toEmail, otp) {
+  let resp;
+  try {
+    resp = await fetch('https://api.brevo.com/v3/smtp/email', {
+      method: 'POST',
+      headers: {
+        'api-key': process.env.BREVO_API_KEY,
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify({
+        sender: { name: "Hamza's Khata App", email: process.env.BREVO_SENDER_EMAIL },
+        to: [{ email: toEmail }],
+        subject: "Hamza's Khata Login Code",
+        textContent: `Aapka Hamza's Khata login code hai: ${otp} (10 minute tak valid hai).`,
+      }),
+    });
+  } catch (e) {
+    throw new Error(`Could not reach Brevo (${e.message}).`);
+  }
   if (!resp.ok) {
-    const text = await resp.text().catch(() => '');
-    throw new Error(`TextBee ${resp.status}: ${text.slice(0, 200)}`);
+    const data = await resp.json().catch(() => ({}));
+    const why = data?.message || data?.error || 'no details';
+    const hint = resp.status === 401 ? ' Check BREVO_API_KEY (use an API key from Brevo -> SMTP & API -> API Keys, not an SMTP password).'
+      : /sender/i.test(String(why)) ? ' BREVO_SENDER_EMAIL must be a verified sender in Brevo (Senders, Domains & Dedicated IPs -> Senders).'
+      : /not.*activated|smtp account/i.test(String(why)) ? ' Your Brevo transactional email account still needs activation; contact Brevo support.'
+      : resp.status === 429 ? ' Brevo free limit reached (300 emails per day).'
+      : '';
+    throw new Error(`Brevo could not send the email (HTTP ${resp.status}: ${why}).${hint}`);
   }
 }
 
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store');
   if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
-  if (!configured()) {
-    return res.status(503).json({ error: 'Password reset by SMS is not set up on the server yet.' });
-  }
+  const missing = missingEnv();
+  if (missing.length) return res.status(503).json({ error: setupError(missing) });
 
-  const phone = normalizePhone(readBody(req).phone);
+  const body = readBody(req);
+  const phone = normalizePhone(body.phone);
   if (!phone) return res.status(400).json({ error: 'Please enter a correct mobile number (e.g. 03703917066).' });
+  const typedEmail = normalizeEmail(body.email);
+  if (!typedEmail) return res.status(400).json({ error: 'Please enter your Recovery Email.' });
 
   try {
     const admin = adminClient();
 
+    // Setup problems (missing table, wrong key) are reported clearly and never depend on the user's input.
+    const dbProblem = await checkDatabase(admin);
+    if (dbProblem) return res.status(503).json({ error: dbProblem });
+
+    // Only app_metadata is trusted: the logged-in browser can edit user_metadata, but never app_metadata.
     const user = await findUser(admin, phone.loginIds);
-    if (!user) return res.status(200).json(GENERIC_OK);
+    const savedEmail = normalizeEmail(user?.appMetadata?.recovery_email);
+    if (!user || !savedEmail || savedEmail !== typedEmail) return res.status(200).json(GENERIC_OK);
 
     const now = Date.now();
     const { data: row, error: readErr } = await admin
@@ -73,15 +102,16 @@ export default async function handler(req, res) {
     if (saveErr) throw saveErr;
 
     try {
-      await sendSms(phone.e164, otp);
-    } catch (smsErr) {
-      // Could not deliver: drop the code so a stale one can't be guessed, and log for you.
-      console.error('send-reset-otp: SMS failed:', smsErr.message);
+      await sendEmail(savedEmail, otp);
+    } catch (mailErr) {
+      // Could not deliver: drop the code (so it can't be guessed) and the cooldown, and say why.
+      console.error('send-reset-otp: email failed:', mailErr.message);
       await admin.from('password_reset_otps').delete().eq('phone', phone.e164);
+      return res.status(502).json({ error: mailErr.message });
     }
     return res.status(200).json(GENERIC_OK);
   } catch (err) {
     console.error('send-reset-otp error:', err.message || err);
-    return res.status(500).json({ error: 'Something went wrong. Please try again.' });
+    return res.status(500).json({ error: diagnoseDbError(err) || `Server error: ${err.message || 'unknown'}` });
   }
 }
