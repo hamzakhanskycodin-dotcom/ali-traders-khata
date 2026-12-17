@@ -248,7 +248,14 @@ export default function App() {
   const [rcError, setRcError] = useState('');
   const [rcDone, setRcDone] = useState('');
   // Both values live in app_metadata: only the server can write it, so a logged-in browser cannot fake them.
-  const mustChangePassword = session?.user?.app_metadata?.must_change_password === true;
+  // mustChangePasswordOverride lets the UI react the instant the server clears the flag, without
+  // waiting for a fresh session: changing the password server-side can invalidate the browser's
+  // refresh token, so refreshSession() can silently fail and leave the OLD (stale) claim cached
+  // until the current access token naturally expires. null = trust the session as usual.
+  const [mustChangePasswordOverride, setMustChangePasswordOverride] = useState(null);
+  const mustChangePassword = mustChangePasswordOverride !== null
+    ? mustChangePasswordOverride
+    : session?.user?.app_metadata?.must_change_password === true;
   const savedRecoveryEmail = session?.user?.app_metadata?.recovery_email || '';
   const promptedChangePw = useRef(false);
 
@@ -370,6 +377,24 @@ export default function App() {
     setShowRecovery(true);
   };
 
+  // Pulls the CURRENT user record from the server (not the possibly-stale claims already baked into
+  // the browser's access token) and merges it into `session`. Used after any server-side app_metadata
+  // change, since refreshSession() can silently fail right after a password change: GoTrue can
+  // invalidate the browser's refresh token at that point, leaving the OLD claims cached until the
+  // current access token naturally expires.
+  const syncFreshUserIntoSession = async () => {
+    try {
+      const { data, error } = await supabase.auth.getUser();
+      if (error || !data?.user) return;
+      setSession((prev) => {
+        if (!prev) return prev;
+        const updated = { ...prev, user: { ...prev.user, ...data.user } };
+        localStorage.setItem('dk_cached_session', JSON.stringify(updated));
+        return updated;
+      });
+    } catch { /* best effort only */ }
+  };
+
   const handleSaveRecovery = async (e) => {
     e.preventDefault();
     setRcError('');
@@ -379,7 +404,8 @@ export default function App() {
       const { data: { session: live } } = await supabase.auth.getSession();
       if (!live?.access_token) throw new Error('Please login again.');
       await callApi('/api/set-recovery-email', { email: rcEmail.trim(), currentPassword: rcCurrent }, live.access_token);
-      await supabase.auth.refreshSession(); // brings the saved email into the session
+      await supabase.auth.refreshSession().catch(() => {}); // best effort; may fail, see syncFreshUserIntoSession
+      await syncFreshUserIntoSession(); // always get the true current value regardless of the above
       setRcCurrent('');
       setRcDone('Recovery Email saved.');
       setTimeout(() => { setShowRecovery(false); setRcDone(''); }, 1500);
@@ -400,7 +426,11 @@ export default function App() {
       const { data: { session: live } } = await supabase.auth.getSession();
       if (!live?.access_token) throw new Error('Please login again.');
       await callApi('/api/change-password', { newPassword: cpNew, currentPassword: cpCurrent }, live.access_token);
-      await supabase.auth.refreshSession(); // picks up the cleared "must change password" flag
+      // The server already cleared app_metadata.must_change_password. Reflect that right away:
+      // the banner/modal must not wait on a session refresh that can fail (see syncFreshUserIntoSession).
+      setMustChangePasswordOverride(false);
+      await supabase.auth.refreshSession().catch(() => {}); // best effort; may fail right after a password change
+      await syncFreshUserIntoSession(); // always get the true current value regardless of the above
       setCpCurrent('');
       setCpNew('');
       setCpConfirm('');
@@ -518,6 +548,7 @@ export default function App() {
         localStorage.removeItem('dk_cached_session');
         localStorage.removeItem('dk_pending_sync');
         setSession(null);
+        setMustChangePasswordOverride(null); // don't leak a forced value into the next login
         return;
       }
       if (newSession) {
@@ -613,8 +644,17 @@ export default function App() {
         }
         setAuthRecoveryEmail('');
       } else {
-        const { error } = await supabase.auth.signInWithPassword({ email: phoneLoginId, password: authPassword });
+        const { data, error } = await supabase.auth.signInWithPassword({ email: phoneLoginId, password: authPassword });
         if (error) throw error;
+        // Defense in depth: a normal password login proves the real password is already known, so
+        // there is no reason left to keep asking for a new one. Clear the flag if it was somehow
+        // still set (e.g. an earlier password change whose client-side sync failed).
+        if (data?.user?.app_metadata?.must_change_password === true && data?.session?.access_token) {
+          setMustChangePasswordOverride(false);
+          try {
+            await callApi('/api/clear-must-change-password', {}, data.session.access_token);
+          } catch { /* non-fatal: the banner is already suppressed locally for this session */ }
+        }
       }
     } catch (err) {
       setAuthError(err.message || 'Login failed');
