@@ -1,20 +1,22 @@
-// POST /api/send-reset-otp  { phone, email }
-// Emails a 6-digit code (Brevo) to the account's saved Recovery Email, if and only if the mobile
-// number has an account AND the typed email matches the saved Recovery Email.
-// The reply is the same in every other case, so nobody can find out which numbers or emails exist.
+// POST /api/send-reset-otp  { email, phone? }
+// Emails a 6-digit code (Brevo) to the typed email, if and only if that email is some account's
+// saved Recovery Email. The phone field is optional and purely informational: it is never used to
+// find an account or to gate sending a code. The reply is the same whether or not the email
+// matches, so nobody can find out which emails are registered, and nobody can use this endpoint to
+// mail an arbitrary address: a code is only ever sent to an email already saved on an account.
 //
 // Environment variables (server only):
 //   BREVO_API_KEY, BREVO_SENDER_EMAIL, OTP_SECRET, SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY
 import crypto from 'node:crypto';
 import {
   OTP_TTL_MS, RESEND_COOLDOWN_MS, MAX_SENDS_PER_HOUR,
-  normalizePhone, normalizeEmail, missingEnv, setupError, adminClient, hashOtp, findUser, readBody,
+  normalizeEmail, missingEnv, setupError, adminClient, hashOtp, findUserByRecoveryEmail, readBody,
   checkDatabase, diagnoseDbError,
 } from '../lib/reset-shared.js';
 
 const GENERIC_OK = {
   ok: true,
-  message: 'If the mobile number and Recovery Email match an account, a code has been sent to that email.',
+  message: 'If this email matches an account\'s saved Recovery Email, a code has been sent to it.',
 };
 
 // Sends through Brevo. Throws an Error whose message says exactly what Brevo answered.
@@ -57,10 +59,8 @@ export default async function handler(req, res) {
   if (missing.length) return res.status(503).json({ error: setupError(missing) });
 
   const body = readBody(req);
-  const phone = normalizePhone(body.phone);
-  if (!phone) return res.status(400).json({ error: 'Please enter a correct mobile number (e.g. 03703917066).' });
   const typedEmail = normalizeEmail(body.email);
-  if (!typedEmail) return res.status(400).json({ error: 'Please enter your Recovery Email.' });
+  if (!typedEmail) return res.status(400).json({ error: 'Please enter a valid Recovery Email.' });
 
   try {
     const admin = adminClient();
@@ -70,13 +70,14 @@ export default async function handler(req, res) {
     if (dbProblem) return res.status(503).json({ error: dbProblem });
 
     // Only app_metadata is trusted: the logged-in browser can edit user_metadata, but never app_metadata.
-    const user = await findUser(admin, phone.loginIds);
-    const savedEmail = normalizeEmail(user?.appMetadata?.recovery_email);
-    if (!user || !savedEmail || savedEmail !== typedEmail) return res.status(200).json(GENERIC_OK);
+    // No match -> generic reply, nothing stored, nothing sent. This is what stops the endpoint from
+    // being used to mail an arbitrary address, and what keeps it from revealing which emails exist.
+    const user = await findUserByRecoveryEmail(admin, typedEmail);
+    if (!user) return res.status(200).json(GENERIC_OK);
 
     const now = Date.now();
     const { data: row, error: readErr } = await admin
-      .from('password_reset_otps').select('*').eq('phone', phone.e164).maybeSingle();
+      .from('password_reset_otps').select('*').eq('identifier', typedEmail).maybeSingle();
     if (readErr) throw readErr;
 
     // 60 second cooldown and an hourly cap. Both answer "ok" so they reveal nothing; the app shows its own timer.
@@ -91,8 +92,8 @@ export default async function handler(req, res) {
 
     const otp = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
     const { error: saveErr } = await admin.from('password_reset_otps').upsert({
-      phone: phone.e164,
-      code_hash: hashOtp(phone.e164, otp),
+      identifier: typedEmail,
+      code_hash: hashOtp(typedEmail, otp),
       expires_at: new Date(now + OTP_TTL_MS).toISOString(),
       attempts: 0,
       last_sent_at: new Date(now).toISOString(),
@@ -102,11 +103,11 @@ export default async function handler(req, res) {
     if (saveErr) throw saveErr;
 
     try {
-      await sendEmail(savedEmail, otp);
+      await sendEmail(typedEmail, otp);
     } catch (mailErr) {
       // Could not deliver: drop the code (so it can't be guessed) and the cooldown, and say why.
       console.error('send-reset-otp: email failed:', mailErr.message);
-      await admin.from('password_reset_otps').delete().eq('phone', phone.e164);
+      await admin.from('password_reset_otps').delete().eq('identifier', typedEmail);
       return res.status(502).json({ error: mailErr.message });
     }
     return res.status(200).json(GENERIC_OK);

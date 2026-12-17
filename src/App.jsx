@@ -315,21 +315,17 @@ export default function App() {
     if (e) e.preventDefault();
     setAuthError('');
     setAuthInfo('');
-    if (authEmail.replace(/[^0-9]/g, '').length < 10) {
-      setAuthError('Put the correct number (e.g. 03703917066)');
-      return;
-    }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(resetEmail.trim())) {
       setAuthError('Enter the Recovery Email saved on your account.');
       return;
     }
     setResetBusy(true);
     try {
-      await callApi('/api/send-reset-otp', { phone: authEmail, email: resetEmail.trim() });
+      await callApi('/api/send-reset-otp', { email: resetEmail.trim() });
       setResetStep('code');
       setResetCode('');
       setResendIn(60);
-      setAuthInfo('If the number and Recovery Email match an account, we sent a 6-digit code to that email. Check Spam too.');
+      setAuthInfo('If this email matches an account\'s saved Recovery Email, we sent a 6-digit code to it. Check Spam too.');
     } catch (err) {
       setAuthError(err.message);
     } finally {
@@ -343,7 +339,7 @@ export default function App() {
     setAuthInfo('');
     setResetBusy(true);
     try {
-      const { token_hash } = await callApi('/api/verify-reset-otp', { phone: authEmail, code: resetCode });
+      const { token_hash } = await callApi('/api/verify-reset-otp', { email: resetEmail.trim(), code: resetCode });
       const { error } = await supabase.auth.verifyOtp({ token_hash, type: 'magiclink' });
       if (error) throw error;
       // Logged in. onAuthStateChange shows the app and the Change Password box.
@@ -1441,7 +1437,7 @@ export default function App() {
                       Kya aap password reset karna chahte hain? Hum aapko aapki Recovery Email par ek 6-digit code bhejenge jo aap yahan daal kar login kar sakte hain.
                     </p>
                     <div>
-                      <label className="block text-xs font-bold text-gray-700 mb-1">Mobile Number</label>
+                      <label className="block text-xs font-bold text-gray-700 mb-1">Mobile Number <span className="font-normal text-gray-400">(optional)</span></label>
                       <input
                         type="tel"
                         placeholder="037........"
