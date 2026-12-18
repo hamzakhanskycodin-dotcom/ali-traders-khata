@@ -84,13 +84,11 @@ export default function App() {
 
 
   // Cash Book Upgrade States
-  const [selectedCashPopup, setSelectedCashPopup] = useState(null);
-  const [cashDate, setCashDate] = useState(() => new Date().toISOString().split('T')[0]);
+ const [cashDate, setCashDate] = useState(() => new Date().toLocaleDateString('en-CA'));
   const [editingCashId, setEditingCashId] = useState(null);
   const [cashFilterType, setCashFilterType] = useState('ALL'); // 'ALL', 'DAILY', 'MONTHLY'
-  const [cashFilterDate, setCashFilterDate] = useState(() => new Date().toISOString().split('T')[0]);
-  const [cashFilterMonth, setCashFilterMonth] = useState(() => new Date().toISOString().slice(0, 7));
-  // Staff Module States (Salary Payment + Edit/Delete + History)
+const [cashFilterDate, setCashFilterDate] = useState(() => new Date().toLocaleDateString('en-CA'));
+const [cashFilterMonth, setCashFilterMonth] = useState(() => new Date().toLocaleDateString('en-CA').slice(0, 7));  // Staff Module States (Salary Payment + Edit/Delete + History)
   const [staffNameInput, setStaffNameInput] = useState('');
   const [staffRoleInput, setStaffRoleInput] = useState('');
   const [staffSalaryInput, setStaffSalaryInput] = useState('');
@@ -102,8 +100,7 @@ export default function App() {
   const [deductFromCash, setDeductFromCash] = useState(true);
   // Expense Module Upgrade States
   const [expCategory, setExpCategory] = useState('Electricity / Bijli');
-  const [expDate, setExpDate] = useState(() => new Date().toISOString().split('T')[0]);
-  const [editingExpId, setEditingExpId] = useState(null);
+const [expDate, setExpDate] = useState(() => new Date().toLocaleDateString('en-CA'));  const [editingExpId, setEditingExpId] = useState(null);
   const [expFilterMonth, setExpFilterMonth] = useState('ALL');
   const [expDeductCash, setExpDeductCash] = useState(false);
 
