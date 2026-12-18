@@ -126,8 +126,9 @@ export default function App() {
   const [calcNote, setCalcNote] = useState('');
   // Monthly Log Chart States (Picture 2)
   const [logChartData, setLogChartData] = useState(() => JSON.parse(localStorage.getItem('dk_monthly_log')) || {});
-  const [logYear, setLogYear] = useState(2026);
-  const [logMonthIdx, setLogMonthIdx] = useState(10); // 10 = November
+const [logYear, setLogYear] = useState(() => new Date().getFullYear());
+const [logMonthIdx, setLogMonthIdx] = useState(() => new Date().getMonth());
+
   // 30 Days Customers Entry Sheet States (Picture 1)
   const [sheetCustomers, setSheetCustomers] = useState(() => JSON.parse(localStorage.getItem('dk_sheet_customers')) || [
     'aunty', 'aunty ke peechy', 'aunty side', 'first floor',
@@ -135,8 +136,9 @@ export default function App() {
     'manzoor', 'manzoor ka samna', 'mota ka peechy', 'mota ka samna'
   ]);
   const [sheetGridData, setSheetGridData] = useState(() => JSON.parse(localStorage.getItem('dk_sheet_grid')) || {});
-  const [sheetYear, setSheetYear] = useState(2026);
-  const [sheetMonthIdx, setSheetMonthIdx] = useState(10); // 10 = November
+const [sheetYear, setSheetYear] = useState(() => new Date().getFullYear());
+const [sheetMonthIdx, setSheetMonthIdx] = useState(() => new Date().getMonth());
+
 
 
 
