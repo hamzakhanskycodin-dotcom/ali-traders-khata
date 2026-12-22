@@ -4472,7 +4472,7 @@ const [sheetMonthIdx, setSheetMonthIdx] = useState(() => new Date().getMonth());
                                 <button
                                   onClick={() => handleDeleteSheetCustomer(cust)}
                                   title="Remove customer"
-                                  className="opacity-0 group-hover:opacity-100 text-red-400 hover:text-red-300 text-[10px] shrink-0 print:hidden"
+                                  className="opacity-0 group-hover:opacity-100 text-red-400 hover:text-red-300 text-[15px] shrink-0 print:hidden"
                                 >
                                   x
                                 </button>
