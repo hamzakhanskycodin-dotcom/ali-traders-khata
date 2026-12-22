@@ -14,7 +14,7 @@ export default function App() {
   const [currentBiz, setCurrentBiz] = useState(() => localStorage.getItem('dk_current_biz') || 'Ali Traders');
   const [showBizMenu, setShowBizMenu] = useState(false);
   const [activeView, setActiveView] = useState('home');
-   // PIN Lock States (session-based: once unlocked, stays open for the whole session)
+  // PIN Lock States (session-based: once unlocked, stays open for the whole session)
   const LOCKED_VIEWS = ['cash', 'staff', 'backups', 'monthly-chart'];
   const [lockedTargetView, setLockedTargetView] = useState(null);
   const [pinInput, setPinInput] = useState('');
@@ -84,11 +84,11 @@ export default function App() {
 
 
   // Cash Book Upgrade States
- const [cashDate, setCashDate] = useState(() => new Date().toLocaleDateString('en-CA'));
+  const [cashDate, setCashDate] = useState(() => new Date().toLocaleDateString('en-CA'));
   const [editingCashId, setEditingCashId] = useState(null);
   const [cashFilterType, setCashFilterType] = useState('ALL'); // 'ALL', 'DAILY', 'MONTHLY'
-const [cashFilterDate, setCashFilterDate] = useState(() => new Date().toLocaleDateString('en-CA'));
-const [cashFilterMonth, setCashFilterMonth] = useState(() => new Date().toLocaleDateString('en-CA').slice(0, 7));  // Staff Module States (Salary Payment + Edit/Delete + History)
+  const [cashFilterDate, setCashFilterDate] = useState(() => new Date().toLocaleDateString('en-CA'));
+  const [cashFilterMonth, setCashFilterMonth] = useState(() => new Date().toLocaleDateString('en-CA').slice(0, 7));  // Staff Module States (Salary Payment + Edit/Delete + History)
   const [staffNameInput, setStaffNameInput] = useState('');
   const [staffRoleInput, setStaffRoleInput] = useState('');
   const [staffSalaryInput, setStaffSalaryInput] = useState('');
@@ -100,7 +100,7 @@ const [cashFilterMonth, setCashFilterMonth] = useState(() => new Date().toLocale
   const [deductFromCash, setDeductFromCash] = useState(true);
   // Expense Module Upgrade States
   const [expCategory, setExpCategory] = useState('Electricity / Bijli');
-const [expDate, setExpDate] = useState(() => new Date().toLocaleDateString('en-CA'));  const [editingExpId, setEditingExpId] = useState(null);
+  const [expDate, setExpDate] = useState(() => new Date().toLocaleDateString('en-CA')); const [editingExpId, setEditingExpId] = useState(null);
   const [expFilterMonth, setExpFilterMonth] = useState('ALL');
   const [expDeductCash, setExpDeductCash] = useState(false);
 
@@ -123,8 +123,8 @@ const [expDate, setExpDate] = useState(() => new Date().toLocaleDateString('en-C
   const [calcNote, setCalcNote] = useState('');
   // Monthly Log Chart States (Picture 2)
   const [logChartData, setLogChartData] = useState(() => JSON.parse(localStorage.getItem('dk_monthly_log')) || {});
-const [logYear, setLogYear] = useState(() => new Date().getFullYear());
-const [logMonthIdx, setLogMonthIdx] = useState(() => new Date().getMonth());
+  const [logYear, setLogYear] = useState(() => new Date().getFullYear());
+  const [logMonthIdx, setLogMonthIdx] = useState(() => new Date().getMonth());
 
   // 30 Days Customers Entry Sheet States (Picture 1)
   const [sheetCustomers, setSheetCustomers] = useState(() => JSON.parse(localStorage.getItem('dk_sheet_customers')) || [
@@ -133,8 +133,8 @@ const [logMonthIdx, setLogMonthIdx] = useState(() => new Date().getMonth());
     'manzoor', 'manzoor ka samna', 'mota ka peechy', 'mota ka samna'
   ]);
   const [sheetGridData, setSheetGridData] = useState(() => JSON.parse(localStorage.getItem('dk_sheet_grid')) || {});
-const [sheetYear, setSheetYear] = useState(() => new Date().getFullYear());
-const [sheetMonthIdx, setSheetMonthIdx] = useState(() => new Date().getMonth());
+  const [sheetYear, setSheetYear] = useState(() => new Date().getFullYear());
+  const [sheetMonthIdx, setSheetMonthIdx] = useState(() => new Date().getMonth());
 
 
 
@@ -403,7 +403,7 @@ const [sheetMonthIdx, setSheetMonthIdx] = useState(() => new Date().getMonth());
       const { data: { session: live } } = await supabase.auth.getSession();
       if (!live?.access_token) throw new Error('Please login again.');
       await callApi('/api/set-recovery-email', { email: rcEmail.trim(), currentPassword: rcCurrent }, live.access_token);
-      await supabase.auth.refreshSession().catch(() => {}); // best effort; may fail, see syncFreshUserIntoSession
+      await supabase.auth.refreshSession().catch(() => { }); // best effort; may fail, see syncFreshUserIntoSession
       await syncFreshUserIntoSession(); // always get the true current value regardless of the above
       setRcCurrent('');
       setRcDone('Recovery Email saved.');
@@ -428,7 +428,7 @@ const [sheetMonthIdx, setSheetMonthIdx] = useState(() => new Date().getMonth());
       // The server already cleared app_metadata.must_change_password. Reflect that right away:
       // the banner/modal must not wait on a session refresh that can fail (see syncFreshUserIntoSession).
       setMustChangePasswordOverride(false);
-      await supabase.auth.refreshSession().catch(() => {}); // best effort; may fail right after a password change
+      await supabase.auth.refreshSession().catch(() => { }); // best effort; may fail right after a password change
       await syncFreshUserIntoSession(); // always get the true current value regardless of the above
       setCpCurrent('');
       setCpNew('');
@@ -571,7 +571,7 @@ const [sheetMonthIdx, setSheetMonthIdx] = useState(() => new Date().getMonth());
     return () => subscription.unsubscribe();
   }, []);
 
-   // Auto-Sync when Internet returns, App reopens, or every 4 seconds (Live Sync)
+  // Auto-Sync when Internet returns, App reopens, or every 4 seconds (Live Sync)
   useEffect(() => {
     const handleOnlineSync = async () => {
       const cachedSess = session || JSON.parse(localStorage.getItem('dk_cached_session') || 'null');
@@ -1574,76 +1574,76 @@ const [sheetMonthIdx, setSheetMonthIdx] = useState(() => new Date().getMonth());
               )}
             </>
           ) : (
-          <>
-          <form onSubmit={handleAuthSubmit} className="space-y-3">
-            <div>
-              <label className="block text-xs font-bold text-gray-700 mb-1">Mobile Number</label>
-              <input
-                type="tel"
-                required
-                placeholder="037........"
-                value={authEmail}
-                onChange={(e) => setAuthEmail(e.target.value)}
-                className="w-full border rounded-xl px-3.5 py-2.5 text-sm font-semibold focus:border-[#E85D2A] focus:outline-none"
-              />
-            </div>
+            <>
+              <form onSubmit={handleAuthSubmit} className="space-y-3">
+                <div>
+                  <label className="block text-xs font-bold text-gray-700 mb-1">Mobile Number</label>
+                  <input
+                    type="tel"
+                    required
+                    placeholder="037........"
+                    value={authEmail}
+                    onChange={(e) => setAuthEmail(e.target.value)}
+                    className="w-full border rounded-xl px-3.5 py-2.5 text-sm font-semibold focus:border-[#E85D2A] focus:outline-none"
+                  />
+                </div>
 
-            <div>
-              <label className="block text-xs font-bold text-gray-700 mb-1">Password</label>
-              <input
-                type="password"
-                required
-                minLength={6}
-                placeholder="Atleast 6 characters"
-                value={authPassword}
-                onChange={(e) => setAuthPassword(e.target.value)}
-                className="w-full border rounded-xl px-3.5 py-2.5 text-sm focus:border-[#E85D2A] focus:outline-none"
-              />
-            </div>
-            {authMode === 'signup' && (
-              <div>
-                <label className="block text-xs font-bold text-gray-700 mb-1">Recovery Email <span className="font-normal text-gray-400">(recommended)</span></label>
-                <input
-                  type="email"
-                  autoComplete="email"
-                  placeholder="you@gmail.com"
-                  value={authRecoveryEmail}
-                  onChange={(e) => setAuthRecoveryEmail(e.target.value)}
-                  className="w-full border rounded-xl px-3.5 py-2.5 text-sm focus:border-[#E85D2A] focus:outline-none"
-                />
-                <p className="text-[11px] text-gray-400 mt-1">Used only to email you a code if you forget your password.</p>
+                <div>
+                  <label className="block text-xs font-bold text-gray-700 mb-1">Password</label>
+                  <input
+                    type="password"
+                    required
+                    minLength={6}
+                    placeholder="Atleast 6 characters"
+                    value={authPassword}
+                    onChange={(e) => setAuthPassword(e.target.value)}
+                    className="w-full border rounded-xl px-3.5 py-2.5 text-sm focus:border-[#E85D2A] focus:outline-none"
+                  />
+                </div>
+                {authMode === 'signup' && (
+                  <div>
+                    <label className="block text-xs font-bold text-gray-700 mb-1">Recovery Email <span className="font-normal text-gray-400">(recommended)</span></label>
+                    <input
+                      type="email"
+                      autoComplete="email"
+                      placeholder="you@gmail.com"
+                      value={authRecoveryEmail}
+                      onChange={(e) => setAuthRecoveryEmail(e.target.value)}
+                      className="w-full border rounded-xl px-3.5 py-2.5 text-sm focus:border-[#E85D2A] focus:outline-none"
+                    />
+                    <p className="text-[11px] text-gray-400 mt-1">Used only to email you a code if you forget your password.</p>
+                  </div>
+                )}
+                <button
+                  type="submit"
+                  className="w-full bg-[#E85D2A] hover:bg-[#d44e1d] text-white py-3 rounded-xl font-extrabold text-sm shadow-md transition"
+                >
+                  {authMode === 'login' ? 'Login' : '(Sign Up)'}
+                </button>
+              </form>
+
+              {authMode === 'login' && (
+                <div className="text-center -mt-1">
+                  <button
+                    type="button"
+                    onClick={openReset}
+                    className="text-xs font-bold text-gray-500 hover:text-[#E85D2A] hover:underline"
+                  >
+                    Forgot password? Reset it
+                  </button>
+                </div>
+              )}
+
+              <div className="text-center pt-1">
+                <button
+                  type="button"
+                  onClick={() => { setAuthMode(authMode === 'login' ? 'signup' : 'login'); setAuthError(''); setAuthInfo(''); }}
+                  className="text-xs font-bold text-[#E85D2A] hover:underline"
+                >
+                  {authMode === 'login' ? 'For New Account and Sign Up' : 'Already have a Account? Login Here'}
+                </button>
               </div>
-            )}
-            <button
-              type="submit"
-              className="w-full bg-[#E85D2A] hover:bg-[#d44e1d] text-white py-3 rounded-xl font-extrabold text-sm shadow-md transition"
-            >
-              {authMode === 'login' ? 'Login' : '(Sign Up)'}
-            </button>
-          </form>
-
-          {authMode === 'login' && (
-            <div className="text-center -mt-1">
-              <button
-                type="button"
-                onClick={openReset}
-                className="text-xs font-bold text-gray-500 hover:text-[#E85D2A] hover:underline"
-              >
-                Forgot password? Reset it
-              </button>
-            </div>
-          )}
-
-          <div className="text-center pt-1">
-            <button
-              type="button"
-              onClick={() => { setAuthMode(authMode === 'login' ? 'signup' : 'login'); setAuthError(''); setAuthInfo(''); }}
-              className="text-xs font-bold text-[#E85D2A] hover:underline"
-            >
-              {authMode === 'login' ? 'For New Account and Sign Up' : 'Already have a Account? Login Here'}
-            </button>
-          </div>
-          </>
+            </>
           )}
         </div>
       </div>
@@ -4393,7 +4393,7 @@ const [sheetMonthIdx, setSheetMonthIdx] = useState(() => new Date().getMonth());
             const grandSheetTotal = Object.values(dayTotals).reduce((a, b) => a + b, 0);
 
             return (
-                           <div className="bg-white rounded-2xl shadow-sm p-3 sm:p-5 border border-gray-200 flex flex-col gap-3 h-[calc(100dvh-76px)] overflow-hidden">
+              <div className="bg-white rounded-2xl shadow-sm p-3 sm:p-5 border border-gray-200 flex flex-col gap-3 h-[calc(100dvh-76px)] overflow-hidden">
                 {/* Top Header Bar: Title + Month Switcher + Green "+ Add New Customer" Button */}
                 <div className="shrink-0 flex flex-wrap items-center justify-between gap-2">
                   <h2 className="text-lg sm:text-xl font-extrabold text-gray-900">
@@ -4472,10 +4472,11 @@ const [sheetMonthIdx, setSheetMonthIdx] = useState(() => new Date().getMonth());
                                 <button
                                   onClick={() => handleDeleteSheetCustomer(cust)}
                                   title="Remove customer"
-                                  className="opacity-0 group-hover:opacity-100 text-red-400 hover:text-red-300 text-[20px] shrink-0 print:hidden"
+                                  className="opacity-100 sm:opacity-0 sm:group-hover:opacity-100 text-red-400 hover:text-red-300 text-2xl sm:text-[20px] font-bold leading-none px-1.5 shrink-0 print:hidden"
                                 >
-                                  x
+                                  ×
                                 </button>
+
                               </div>
                             </td>
 
@@ -4498,9 +4499,8 @@ const [sheetMonthIdx, setSheetMonthIdx] = useState(() => new Date().getMonth());
                                     onChange={(e) =>
                                       updateSheetCell(monthKey, cust, d, e.target.value)
                                     }
-                                    className={`w-7 sm:w-10 text-center py-0.5 sm:py-1 rounded border border-gray-200 bg-white focus:border-[#E85D2A] focus:outline-none text-[11px] sm:text-xs ${
-                                      val > 0 ? 'font-bold text-gray-900' : 'text-gray-400'
-                                    }`}
+                                    className={`w-7 sm:w-10 text-center py-0.5 sm:py-1 rounded border border-gray-200 bg-white focus:border-[#E85D2A] focus:outline-none text-[11px] sm:text-xs ${val > 0 ? 'font-bold text-gray-900' : 'text-gray-400'
+                                      }`}
                                   />
                                 </td>
                               );
@@ -4543,7 +4543,7 @@ const [sheetMonthIdx, setSheetMonthIdx] = useState(() => new Date().getMonth());
         }
       </main >
 
-            {/* PIN Lock Popup */}
+      {/* PIN Lock Popup */}
       {lockedTargetView && (
         <div className="fixed inset-0 z- bg-black/60 flex items-center justify-center p-4">
           <form onSubmit={handleVerifyPin} className="bg-white w-full max-w-xs rounded-2xl p-5 shadow-xl space-y-4 text-center">
@@ -4552,7 +4552,7 @@ const [sheetMonthIdx, setSheetMonthIdx] = useState(() => new Date().getMonth());
             </div>
             <div>
               <h3 className="font-bold text-gray-800 text-base">Protected Section</h3>
-            
+
             </div>
             <input
               type="password"
