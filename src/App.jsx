@@ -571,7 +571,7 @@ const [sheetMonthIdx, setSheetMonthIdx] = useState(() => new Date().getMonth());
     return () => subscription.unsubscribe();
   }, []);
 
-  // Auto-Sync when Internet returns (Online event) or App reopens (Visibility event)
+   // Auto-Sync when Internet returns, App reopens, or every 4 seconds (Live Sync)
   useEffect(() => {
     const handleOnlineSync = async () => {
       const cachedSess = session || JSON.parse(localStorage.getItem('dk_cached_session') || 'null');
@@ -585,22 +585,21 @@ const [sheetMonthIdx, setSheetMonthIdx] = useState(() => new Date().getMonth());
     };
 
     const syncOnFocus = async () => {
-      if (document.visibilityState === 'visible' && session?.user) {
-        if (!navigator.onLine) {
-          handleOfflineStatus();
-          return;
-        }
-        if (localStorage.getItem('dk_pending_sync') === 'true') {
-          await pushAllToCloud(session.user.id);
-        } else {
-          const { data } = await supabase
-            .from('user_khata_data')
-            .select('data')
-            .eq('user_id', session.user.id)
-            .maybeSingle();
-          if (data?.data) applyCloudData(data.data);
-          setSyncStatus('Synced');
-        }
+      if (!session?.user) return;
+      if (!navigator.onLine) {
+        handleOfflineStatus();
+        return;
+      }
+      if (localStorage.getItem('dk_pending_sync') === 'true') {
+        await pushAllToCloud(session.user.id);
+      } else {
+        const { data } = await supabase
+          .from('user_khata_data')
+          .select('data')
+          .eq('user_id', session.user.id)
+          .maybeSingle();
+        if (data?.data) applyCloudData(data.data);
+        setSyncStatus('Synced');
       }
     };
 
@@ -608,12 +607,17 @@ const [sheetMonthIdx, setSheetMonthIdx] = useState(() => new Date().getMonth());
     window.addEventListener('offline', handleOfflineStatus);
     document.addEventListener('visibilitychange', syncOnFocus);
 
+    // Har 4 second baad cloud se naya data fetch karega (Live Sync across devices)
+    const liveInterval = setInterval(syncOnFocus, 4000);
+
     return () => {
       window.removeEventListener('online', handleOnlineSync);
       window.removeEventListener('offline', handleOfflineStatus);
       document.removeEventListener('visibilitychange', syncOnFocus);
+      clearInterval(liveInterval);
     };
   }, [session]);
+
 
   const handleAuthSubmit = async (e) => {
     e.preventDefault();
