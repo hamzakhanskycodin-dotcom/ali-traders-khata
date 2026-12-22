@@ -4472,7 +4472,7 @@ export default function App() {
                                 <button
                                   onClick={() => handleDeleteSheetCustomer(cust)}
                                   title="Remove customer"
-                                  className="opacity-100 sm:opacity-0 sm:group-hover:opacity-100 text-red-400 hover:text-red-300 text-2xl sm:text-[20px] font-bold leading-none px-1.5 shrink-0 print:hidden"
+                                  className="opacity-100 sm:opacity-0 sm:group-hover:opacity-100 text-red-400 hover:text-red-300 text-2xl sm:text-[30px] font-bold leading-none px-1.5 shrink-0 print:hidden"
                                 >
                                   ×
                                 </button>
